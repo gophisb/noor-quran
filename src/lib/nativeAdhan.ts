@@ -42,8 +42,20 @@ async function ensureChannels() {
 
 export async function requestNativePermissions(): Promise<boolean> {
   if (!isNative()) return false;
-  const p = await LocalNotifications.requestPermissions();
-  return p.display === "granted";
+
+  // إذن الإشعارات وحده لا يكفي: أذان الصلاة يحتاج منبهاً دقيقاً على Android 12+.
+  const current = await LocalNotifications.checkPermissions();
+  const notifications = current.display === "granted"
+    ? current
+    : await LocalNotifications.requestPermissions();
+  if (notifications.display !== "granted") return false;
+
+  const exact = await LocalNotifications.checkExactNotificationSetting();
+  if (exact.exact_alarm === "granted") return true;
+
+  // يفتح إعداد "المنبهات والتذكيرات" الرسمي؛ يعود المستخدم للتطبيق بعد منح الإذن.
+  const requested = await LocalNotifications.changeExactNotificationSetting();
+  return requested.exact_alarm === "granted";
 }
 
 /**
@@ -52,11 +64,26 @@ export async function requestNativePermissions(): Promise<boolean> {
  */
 export async function scheduleNativeAdhan(location: LocationState, settings: AdhanSettings): Promise<number> {
   if (!isNative()) return 0;
+  // لا نلغي أي إشعار آخر في التطبيق؛ نلغي فقط معرفات أوقات الصلاة التي نديرها.
+  const managedIds = new Set<number>();
+  for (let day = 0; day < DAYS_AHEAD; day++) {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() + day);
+    for (const p of PRAYER_ORDER) {
+      if (p.key !== "sunrise") managedIds.add(notificationId(date, p.key));
+    }
+  }
+
+  if (settings.enabled && !(await requestNativePermissions())) return 0;
+  if (settings.enabled) await ensureChannels();
+
   const pending = await LocalNotifications.getPending();
-  if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications.map((n) => ({ id: n.id })) });
+  const oldAdhan = pending.notifications.filter((n) => managedIds.has(n.id));
+  if (oldAdhan.length) {
+    await LocalNotifications.cancel({ notifications: oldAdhan.map((n) => ({ id: n.id })) });
+  }
   if (!settings.enabled) return 0;
-  if (!(await requestNativePermissions())) return 0;
-  await ensureChannels();
 
   const channel = CHANNELS[settings.muadhin];
   const now = Date.now();
