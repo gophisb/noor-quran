@@ -95,7 +95,15 @@ export default function App() {
           import("@capacitor/app"),
         ]);
         if (!active) return;
-        const reschedule = () => scheduleNativeAdhan(location, adhanSettings).catch(() => undefined);
+        const reschedule = () => {
+          scheduleNativeAdhan(location, adhanSettings)
+            .then((count) => {
+              if (active) console.info("[Noor] Native adhan schedule updated:", count, "prayer alarms");
+            })
+            .catch((error) => {
+              console.error("[Noor] Native adhan scheduling failed:", error);
+            });
+        };
         reschedule();
         const handle = await CapApp.addListener("resume", reschedule);
         if (!active) {
